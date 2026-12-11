@@ -1,0 +1,91 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Metro Gate Simulator</title>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/html5-qrcode/2.3.8/html5-qrcode.min.js"></script>
+<style>
+:root{--bg:#f4f6fa;--card:#fff;--text:#1a2233;--muted:#667085;--accent:#6a1b9a;--ok:#1b8a4b;--err:#c62828;--line:#e1e5ee}
+@media (prefers-color-scheme:dark){:root{--bg:#12151c;--card:#1c212b;--text:#eef1f6;--muted:#9aa4b5;--accent:#b36be0;--ok:#4cc77f;--err:#ff6b6b;--line:#2c3340}}
+*{box-sizing:border-box}
+body{margin:0;font-family:system-ui,Segoe UI,Roboto,sans-serif;background:var(--bg);color:var(--text)}
+header{padding:18px 20px;font-size:20px;font-weight:700;background:var(--accent);color:#fff}
+main{max-width:520px;margin:0 auto;padding:16px}
+.card{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:16px;margin-bottom:14px}
+label{display:block;font-size:13px;color:var(--muted);margin:10px 0 4px}
+select,textarea{width:100%;padding:11px;font-size:15px;border-radius:8px;border:1px solid var(--line);background:var(--bg);color:var(--text);font-family:inherit}
+textarea{height:70px;resize:vertical}
+.row{display:flex;gap:10px;margin-top:14px}
+.row button{flex:1;padding:14px;border:0;border-radius:10px;font-size:16px;font-weight:600;cursor:pointer;color:#fff}
+#bin{background:var(--ok)}#bout{background:var(--accent)}
+.scan{width:100%;margin-top:10px;padding:11px;border:1px solid var(--line);background:var(--bg);color:var(--text);border-radius:8px;cursor:pointer}
+#reader{margin-top:10px}
+#result{border-radius:14px;padding:26px 16px;text-align:center;font-weight:700;display:none}
+#result.open{display:block;background:var(--ok);color:#fff}
+#result.rej{display:block;background:var(--err);color:#fff}
+#result .big{font-size:34px}
+#result .why{font-size:16px;font-weight:500;margin-top:6px}
+</style>
+</head>
+<body>
+<header>Metro Gate Simulator</header>
+<main>
+  <div class="card">
+    <label>Gate station</label><select id="station"></select>
+    <label>QR token (paste it, or scan below)</label>
+    <textarea id="token" placeholder="Paste the token text shown under the QR"></textarea>
+    <button class="scan" onclick="startScan()">Scan with camera</button>
+    <div id="reader"></div>
+    <div class="row">
+      <button id="bin" onclick="gate('entry')">Entry gate</button>
+      <button id="bout" onclick="gate('exit')">Exit gate</button>
+    </div>
+  </div>
+  <div id="result"><div class="big" id="big"></div><div class="why" id="why"></div></div>
+</main>
+<script>
+const API = location.origin.startsWith("http") ? location.origin : "http://127.0.0.1:8000";
+let scanner = null;
+function $(id){return document.getElementById(id)}
+
+async function init(){
+  const r = await fetch(API+"/stations"); const j = await r.json();
+  j.stations.forEach(s=>$("station").add(new Option(s,s)));
+}
+
+function show(ok, big, why){
+  const e=$("result"); e.className = ok ? "open" : "rej";
+  $("big").textContent = big; $("why").textContent = why || "";
+}
+
+async function gate(kind){
+  const token = $("token").value.trim();
+  if(!token){ show(false,"REJECTED","Paste or scan a QR first"); return }
+  try{
+    const r = await fetch(API+"/gate/"+kind,{method:"POST",headers:{"Content-Type":"application/json"},
+      body:JSON.stringify({token, station:$("station").value})});
+    const j = await r.json().catch(()=>({}));
+    if(!r.ok){ show(false,"REJECTED", j.detail || "Request failed"); return }
+    let why = kind==="entry" ? "Welcome, have a safe journey" : "Fare charged: Rs "+j.fare;
+    if(j.user) why = "Welcome, "+j.user;
+    if(kind==="exit" && j.balance!==undefined) why += " | Balance: Rs "+j.balance;
+    show(true,"GATE OPEN", why);
+    $("token").value = "";
+  }catch(e){ show(false,"ERROR","Cannot reach backend") }
+}
+
+async function startScan(){
+  if(typeof Html5Qrcode === "undefined"){ show(false,"SCANNER UNAVAILABLE","Needs internet, or paste the token instead"); return }
+  try{
+    if(scanner){ await scanner.stop().catch(()=>{}); }
+    scanner = new Html5Qrcode("reader");
+    await scanner.start({facingMode:"environment"},{fps:10,qrbox:220},
+      text=>{ $("token").value = text; scanner.stop().then(()=>{$("reader").innerHTML=""}) });
+  }catch(e){ show(false,"CAMERA ERROR","Allow camera access, or paste the token") }
+}
+
+init().catch(()=>show(false,"ERROR","Cannot reach backend"));
+</script>
+</body>
+</html>

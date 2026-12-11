@@ -1,0 +1,67 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Metro Fraud Dashboard</title>
+<style>
+:root{--bg:#f4f6fa;--card:#fff;--text:#1a2233;--muted:#667085;--accent:#6a1b9a;--err:#c62828;--line:#e1e5ee}
+@media (prefers-color-scheme:dark){:root{--bg:#12151c;--card:#1c212b;--text:#eef1f6;--muted:#9aa4b5;--accent:#b36be0;--err:#ff6b6b;--line:#2c3340}}
+*{box-sizing:border-box}
+body{margin:0;font-family:system-ui,Segoe UI,Roboto,sans-serif;background:var(--bg);color:var(--text)}
+header{padding:18px 20px;font-size:20px;font-weight:700;background:var(--accent);color:#fff}
+main{max-width:900px;margin:0 auto;padding:16px}
+.card{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:16px;margin-bottom:14px}
+.stats{display:flex;gap:12px;flex-wrap:wrap}.stat{flex:1;min-width:140px}
+.stat b{display:block;font-size:28px}.stat span{color:var(--muted);font-size:13px}
+button{padding:10px 16px;border:0;border-radius:8px;background:var(--accent);color:#fff;font-size:15px;cursor:pointer}
+label{margin-left:12px;font-size:14px}
+.wrap{overflow-x:auto}
+table{width:100%;border-collapse:collapse;font-size:14px}
+th,td{text-align:left;padding:8px;border-bottom:1px solid var(--line);white-space:nowrap}
+th{color:var(--muted);font-weight:600}
+.risk{color:var(--err);font-weight:700}
+.tag{font-size:11px;padding:2px 6px;border-radius:6px;background:var(--line);color:var(--muted)}
+.err{color:var(--err)}
+</style>
+</head>
+<body>
+<header>Metro Fraud Dashboard</header>
+<main>
+  <div class="card">
+    <button onclick="load()">Scan journeys</button>
+    <label><input type="checkbox" id="demo" checked> Include demo data</label>
+    <div class="err" id="err"></div>
+  </div>
+  <div class="card stats">
+    <div class="stat"><b id="n1">-</b><span>journeys checked</span></div>
+    <div class="stat"><b id="n2">-</b><span>flagged by ML</span></div>
+    <div class="stat"><b id="n3">-</b><span>gate rule alerts</span></div>
+  </div>
+  <div class="card"><b>Flagged journeys (ML model)</b>
+    <div class="wrap"><table><thead><tr><th>User</th><th>Route</th><th>Minutes</th><th>Risk</th><th>Reason</th></tr></thead>
+    <tbody id="rows"></tbody></table></div></div>
+  <div class="card"><b>Gate rule alerts (live)</b>
+    <div class="wrap"><table><thead><tr><th>User</th><th>Type</th><th>Station</th></tr></thead>
+    <tbody id="rules"></tbody></table></div></div>
+</main>
+<script>
+const API = location.origin.startsWith("http") ? location.origin : "http://127.0.0.1:8000";
+const $ = id => document.getElementById(id);
+const esc = t => String(t).replace(/[&<>"]/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
+async function load(){
+  $("err").textContent = "";
+  try{
+    const r = await fetch(API+"/admin/fraud-scan?demo="+$("demo").checked);
+    const j = await r.json();
+    if(!r.ok){ $("err").textContent = j.detail || "Scan failed"; return }
+    $("n1").textContent = j.checked; $("n2").textContent = j.flagged_count || 0; $("n3").textContent = j.rule_log.length;
+    $("rows").innerHTML = (j.flagged||[]).map(f => `<tr><td>${esc(f.user_id)} ${f.demo?'<span class="tag">demo</span>':''}</td>
+      <td>${esc(f.from)} to ${esc(f.to)}</td><td>${f.duration_min}</td><td class="risk">${Math.round(f.risk*100)}%</td><td>${esc(f.reason)}</td></tr>`).join("");
+    $("rules").innerHTML = j.rule_log.map(f => `<tr><td>${esc(f.user_id)}</td><td>${esc(f.type)}</td><td>${esc(f.station)}</td></tr>`).join("");
+  }catch(e){ $("err").textContent = "Cannot reach backend" }
+}
+load();
+</script>
+</body>
+</html>

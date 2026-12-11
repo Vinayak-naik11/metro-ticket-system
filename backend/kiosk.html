@@ -1,0 +1,195 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Metro Kiosk</title>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/qrcodejs/1.0.0/qrcode.min.js"></script>
+<style>
+:root{--bg:#f4f6fa;--card:#fff;--text:#1a2233;--muted:#667085;--accent:#6a1b9a;--ok:#1b8a4b;--err:#c62828;--line:#e1e5ee}
+@media (prefers-color-scheme:dark){:root{--bg:#12151c;--card:#1c212b;--text:#eef1f6;--muted:#9aa4b5;--accent:#b36be0;--ok:#4cc77f;--err:#ff6b6b;--line:#2c3340}}
+*{box-sizing:border-box}
+body{margin:0;font-family:system-ui,Segoe UI,Roboto,sans-serif;background:var(--bg);color:var(--text)}
+header{padding:18px 20px;font-size:20px;font-weight:700;background:var(--accent);color:#fff}
+main{max-width:520px;margin:0 auto;padding:16px}
+.tabs{display:flex;gap:8px;margin-bottom:14px}
+.tabs button{flex:1;padding:12px;border:1px solid var(--line);background:var(--card);color:var(--text);border-radius:10px;font-size:15px;cursor:pointer}
+.tabs button.on{background:var(--accent);color:#fff;border-color:var(--accent)}
+.card{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:16px;margin-bottom:14px}
+label{display:block;font-size:13px;color:var(--muted);margin:10px 0 4px}
+select,input{width:100%;padding:11px;font-size:15px;border-radius:8px;border:1px solid var(--line);background:var(--bg);color:var(--text)}
+.fare{font-size:30px;font-weight:700;margin:12px 0}
+.pay{display:grid;grid-template-columns:repeat(4,1fr);gap:8px}
+.pay button{padding:10px 4px;border:1px solid var(--line);background:var(--bg);color:var(--text);border-radius:8px;cursor:pointer;font-size:14px}
+.pay button.on{border-color:var(--accent);outline:2px solid var(--accent)}
+.go{width:100%;margin-top:14px;padding:14px;border:0;border-radius:10px;background:var(--ok);color:#fff;font-size:16px;font-weight:600;cursor:pointer}
+.go:disabled{opacity:.5;cursor:not-allowed}
+.msg{margin-top:10px;font-size:14px;min-height:18px}
+.msg.err{color:var(--err)}.msg.ok{color:var(--ok)}
+#qrbox,#paperqr{display:flex;justify-content:center;padding:14px;background:#fff;border-radius:12px;margin:10px 0}
+.small{font-size:12px;color:var(--muted);word-break:break-all}
+.hide{display:none}
+.bar{height:6px;background:var(--line);border-radius:3px;overflow:hidden}
+.bar i{display:block;height:100%;background:var(--accent);width:100%}
+</style>
+</head>
+<body>
+<header>Metro Ticket Kiosk</header>
+<main>
+  <div class="tabs">
+    <button id="t1" class="on" onclick="tab(1)">Paper ticket</button>
+    <button id="t2" onclick="tab(2)">My account / QR</button>
+  </div>
+
+  <!-- TAB 1: single-journey paper ticket (no phone needed) -->
+  <section id="s1">
+    <div class="card">
+      <label>From</label><select id="from"></select>
+      <label>To</label><select id="to"></select>
+      <div class="fare" id="fare">Rs --</div>
+      <label>Payment method</label>
+      <div class="pay" id="pay1"></div>
+      <button class="go" id="buy" onclick="buyPaper()">Pay and print ticket</button>
+      <div class="msg" id="m1"></div>
+    </div>
+    <div class="card hide" id="paperCard">
+      <b>Your ticket</b>
+      <div id="paperqr"></div>
+      <div class="small" id="papertxt"></div>
+      <div class="small" style="margin-top:6px">Valid for one journey, 3 hours. Scan at the gate.</div>
+    </div>
+  </section>
+
+  <!-- TAB 2: account with wallet and rotating QR -->
+  <section id="s2" class="hide">
+    <div class="card" id="regCard">
+      <label>Your name</label><input id="name" placeholder="Name">
+      <button class="go" onclick="register()">Create account</button>
+      <div class="msg" id="m2"></div>
+    </div>
+    <div class="card hide" id="accCard">
+      <div>Account ID: <b id="uid"></b></div>
+      <div class="fare" id="bal">Balance: Rs 0</div>
+      <label>Top up amount (Rs)</label><input id="amt" type="number" value="100" min="1">
+      <label>Payment method</label>
+      <div class="pay" id="pay2"></div>
+      <button class="go" onclick="topup()">Top up wallet</button>
+      <div class="msg" id="m3"></div>
+    </div>
+    <div class="card hide" id="qrCard">
+      <b>Your entry QR</b>
+      <div id="qrbox"></div>
+      <div class="bar"><i id="bar"></i></div>
+      <div class="small" style="margin-top:6px">Refreshes automatically. A screenshot stops working in about a minute.</div>
+      <div class="small" id="qrtxt"></div>
+    </div>
+  </section>
+</main>
+
+<script>
+const API = location.origin.startsWith("http") ? location.origin : "http://127.0.0.1:8000";
+const METHODS = ["UPI","Card","Cash","Tap"];
+let method1 = "upi", method2 = "upi", userId = null, qrObj = null, timer = null, tick = null;
+
+function $(id){return document.getElementById(id)}
+function say(id, text, kind){const e=$(id); e.textContent=text; e.className="msg "+(kind||"")}
+
+async function api(path, opts){
+  const r = await fetch(API+path, opts);
+  const j = await r.json().catch(()=>({}));
+  if(!r.ok) throw new Error(j.detail || "Request failed");
+  return j;
+}
+function post(path, body){
+  return api(path,{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(body)});
+}
+
+function tab(n){
+  $("s1").classList.toggle("hide", n!==1); $("s2").classList.toggle("hide", n!==2);
+  $("t1").classList.toggle("on", n===1); $("t2").classList.toggle("on", n===2);
+}
+
+function buildPay(boxId, setter){
+  const box=$(boxId); box.innerHTML="";
+  METHODS.forEach((m,i)=>{
+    const b=document.createElement("button"); b.textContent=m;
+    if(i===0) b.classList.add("on");
+    b.onclick=()=>{[...box.children].forEach(c=>c.classList.remove("on")); b.classList.add("on"); setter(m.toLowerCase());};
+    box.appendChild(b);
+  });
+}
+
+async function init(){
+  buildPay("pay1", m=>method1=m); buildPay("pay2", m=>method2=m);
+  const {stations} = await api("/stations");
+  stations.forEach((s,i)=>{
+    $("from").add(new Option(s,s)); $("to").add(new Option(s,s));
+  });
+  $("to").selectedIndex = stations.length-1;
+  $("from").onchange = $("to").onchange = showFare;
+  showFare();
+  userId = localStorage.getItem("metro_uid");   // works when opened from the local server
+  if(userId) enterAccount();
+}
+
+async function showFare(){
+  const a=$("from").value, b=$("to").value;
+  if(a===b){$("fare").textContent="Pick two different stations"; $("buy").disabled=true; return}
+  try{ const {fare}=await api(`/fare?origin=${encodeURIComponent(a)}&destination=${encodeURIComponent(b)}`);
+       $("fare").textContent="Rs "+fare; $("buy").disabled=false }
+  catch(e){ say("m1", e.message, "err") }
+}
+
+async function buyPaper(){
+  say("m1","Processing payment...");
+  try{
+    const r = await post("/kiosk/paper-ticket",{origin:$("from").value,destination:$("to").value,method:method1});
+    say("m1","Paid Rs "+r.fare+". Ticket ready.","ok");
+    drawQR($("paperqr"), r.token, 190);
+    $("papertxt").textContent = r.token;
+    $("paperCard").classList.remove("hide");
+  }catch(e){ say("m1", e.message, "err") }
+}
+
+async function register(){
+  const name=$("name").value.trim();
+  if(!name){say("m2","Enter your name","err");return}
+  try{
+    const r=await post("/register",{name});
+    userId=r.user_id; localStorage.setItem("metro_uid",userId); enterAccount();
+  }catch(e){say("m2",e.message,"err")}
+}
+
+function enterAccount(){
+  $("regCard").classList.add("hide"); $("accCard").classList.remove("hide"); $("qrCard").classList.remove("hide");
+  $("uid").textContent=userId; tab(2); refreshQR();
+}
+
+async function topup(){
+  const amount=parseInt($("amt").value,10);
+  try{
+    const r=await post("/wallet/topup",{user_id:userId,amount,method:method2});
+    $("bal").textContent="Balance: Rs "+r.balance; say("m3","Top-up successful","ok");
+  }catch(e){say("m3",e.message,"err")}
+}
+
+function drawQR(el, text, size){
+  el.innerHTML=""; new QRCode(el,{text,width:size,height:size});
+}
+
+async function refreshQR(){
+  clearTimeout(timer); clearInterval(tick);
+  try{
+    const {token, valid_for_seconds}=await api("/qr/"+userId);
+    drawQR($("qrbox"), token, 190); $("qrtxt").textContent=token;
+    const refreshEvery=Math.max(5, valid_for_seconds-5);
+    let left=refreshEvery; $("bar").style.width="100%";
+    tick=setInterval(()=>{left--; $("bar").style.width=(100*left/refreshEvery)+"%"},1000);
+    timer=setTimeout(refreshQR, refreshEvery*1000);
+  }catch(e){ say("m3", e.message, "err"); timer=setTimeout(refreshQR,5000) }
+}
+
+init().catch(e=>say("m1","Cannot reach backend: "+e.message,"err"));
+</script>
+</body>
+</html>
